@@ -67,6 +67,7 @@ describe('CMSLoader', () => {
     });
 
     afterEach(() => {
+      jest.useRealTimers();
       globalThis.fetch = originalFetch;
     });
 
@@ -143,11 +144,37 @@ describe('CMSLoader', () => {
 
       const { onFileRead, onError } = await read('missing.ig');
 
-      expect(globalThis.fetch).toHaveBeenCalledWith('missing.ig');
+      expect(globalThis.fetch).toHaveBeenCalledWith('missing.ig', {
+        signal: expect.anything(),
+      });
       expect(onFileRead).not.toHaveBeenCalled();
       expect(onError).toHaveBeenCalledWith(
         new Error('HTTP error! status: 404'),
       );
+    });
+
+    it('should stop waiting for a server which does not respond after 30 s', async () => {
+      jest.useFakeTimers();
+      globalThis.fetch = jest.fn(
+        (_url: string, init: { signal: AbortSignal }) =>
+          new Promise((_resolve, reject) =>
+            init.signal.addEventListener('abort', () =>
+              reject(init.signal.reason),
+            ),
+          ),
+      ) as any;
+
+      const reading = read('silent.ig');
+      await jest.advanceTimersByTimeAsync(29999);
+      expect(jest.getTimerCount()).toBe(1);
+      await jest.advanceTimersByTimeAsync(1);
+      const { onFileRead, onError } = await reading;
+
+      expect(onFileRead).not.toHaveBeenCalled();
+      expect(onError).toHaveBeenCalledWith(
+        new Error('No response from the server after 30 s.'),
+      );
+      expect(jest.getTimerCount()).toBe(0);
     });
 
     it('should still read the events of a valid archive', async () => {

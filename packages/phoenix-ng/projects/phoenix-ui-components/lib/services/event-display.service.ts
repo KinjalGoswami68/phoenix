@@ -9,6 +9,7 @@ const LOAD_ERROR_SOURCES: Record<LoadErrorEvent['source'], string> = {
   event: 'the event file',
   config: 'the configuration file',
   session: 'the session replay',
+  geometry: 'the geometry',
 };
 
 /**

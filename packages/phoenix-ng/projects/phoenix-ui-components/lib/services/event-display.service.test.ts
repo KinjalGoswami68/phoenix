@@ -74,6 +74,20 @@ describe('EventDisplayService load errors', () => {
     ]);
   });
 
+  it('should show a notification for a geometry which cannot be loaded', () => {
+    service.init({});
+
+    service.emit(LOAD_ERROR_EVENT, {
+      source: 'geometry',
+      url: 'assets/geometry/LHCb/LHCb.glb.zip',
+      reason: 'No response from the server after 30 s.',
+    });
+
+    expect(notificationService.error).toHaveBeenCalledWith(
+      'Could not load the geometry "LHCb.glb.zip": No response from the server after 30 s.',
+    );
+  });
+
   it('should show a load error which is emitted before it listens', () => {
     (EventDisplay.prototype.init as jest.Mock).mockImplementation(function (
       this: EventDisplay,

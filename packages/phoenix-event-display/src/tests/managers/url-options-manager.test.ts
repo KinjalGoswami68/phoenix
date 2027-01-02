@@ -1018,4 +1018,155 @@ describe('URLOptionsManager', () => {
       expect(display.emit).not.toHaveBeenCalled();
     });
   });
+
+  describe('servers which do not respond', () => {
+    const originalUrl = window.location.href;
+    const originalFetch = window.fetch;
+    const NO_RESPONSE = 'No response from the server after 30 s.';
+    let display: any;
+    let loadingManager: any;
+    let view: AbortController;
+
+    /** A server which accepts the request and never starts its response. */
+    const silentServer = () =>
+      jest.fn(
+        (_url: string, init: { signal: AbortSignal }) =>
+          new Promise((_resolve, reject) => {
+            init.signal.addEventListener('abort', () =>
+              reject(init.signal.reason),
+            );
+          }),
+      );
+
+    /** Open the page at `url`, without waiting for what it loads. */
+    const openPage = (url: string) => {
+      window.history.replaceState(window.history.state, '', url);
+      new URLOptionsManager(display, {}, view.signal).applyOptions();
+    };
+
+    beforeEach(() => {
+      jest.useFakeTimers();
+      view = new AbortController();
+      loadingManager = {
+        addLoadableItem: jest.fn(),
+        itemLoaded: jest.fn(),
+        addLoadListenerWithCheck: (onLoad: () => void) => onLoad(),
+      };
+      display = {
+        emit: jest.fn(),
+        parsePhoenixEvents: jest.fn(),
+        parseZipEventData: jest.fn(),
+        getInfoLogger: () => ({ add: jest.fn() }),
+        getLoadingManager: () => loadingManager,
+        getSessionManager: () => ({ prepareFromJsonText: jest.fn() }),
+      };
+      jest.spyOn(console, 'log').mockImplementation(() => {});
+      jest.spyOn(console, 'error').mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+      window.fetch = originalFetch;
+      window.history.replaceState(window.history.state, '', originalUrl);
+      jest.restoreAllMocks();
+    });
+
+    it.each([
+      ['a JSON event file', 'json', 'https://example.com/events.json'],
+      ['a zip event file', 'zip', 'https://example.com/events.zip'],
+      ['a JiveXML event file', 'jivexml', 'https://example.com/event.xml'],
+    ])(
+      'should stop waiting for %s after 30 s and say so',
+      async (_, type, url) => {
+        window.fetch = silentServer() as any;
+        openPage(`/atlas?file=${url}&type=${type}`);
+
+        await jest.advanceTimersByTimeAsync(29999);
+        expect(display.emit).not.toHaveBeenCalled();
+        await jest.advanceTimersByTimeAsync(1);
+
+        expect(display.emit).toHaveBeenCalledWith(LOAD_ERROR_EVENT, {
+          source: 'event',
+          url,
+          reason: NO_RESPONSE,
+        });
+        expect(loadingManager.itemLoaded).toHaveBeenCalledWith('url_event');
+        expect(display.parsePhoenixEvents).not.toHaveBeenCalled();
+        expect(display.parseZipEventData).not.toHaveBeenCalled();
+        expect(jest.getTimerCount()).toBe(0);
+      },
+    );
+
+    it('should stop waiting for the configuration after 30 s and say so', async () => {
+      window.fetch = silentServer() as any;
+      openPage('/atlas?config=https://example.com/config.json');
+
+      await jest.advanceTimersByTimeAsync(30000);
+
+      expect(display.emit).toHaveBeenCalledWith(LOAD_ERROR_EVENT, {
+        source: 'config',
+        url: 'https://example.com/config.json',
+        reason: NO_RESPONSE,
+      });
+      expect(loadingManager.itemLoaded).toHaveBeenCalledWith('url_config');
+      expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it('should load an event file which starts in time and downloads for 60 s', async () => {
+      const events = { Event: { eventNumber: 1, runNumber: 2 } };
+      const body = new Promise((resolve) =>
+        setTimeout(() => resolve(JSON.stringify(events)), 60000),
+      );
+      window.fetch = jest.fn(
+        () =>
+          new Promise((resolve) =>
+            setTimeout(
+              () => resolve({ ok: true, status: 200, text: () => body }),
+              29000,
+            ),
+          ),
+      ) as any;
+      openPage('/atlas?file=https://example.com/events.json&type=json');
+
+      await jest.advanceTimersByTimeAsync(29000 + 60000);
+
+      expect(display.emit).not.toHaveBeenCalled();
+      expect(display.parsePhoenixEvents).toHaveBeenCalledWith(
+        events,
+        undefined,
+      );
+      expect(loadingManager.itemLoaded).toHaveBeenCalledWith('url_event');
+    });
+
+    it('should not report an error when the view is left while it waits', async () => {
+      window.fetch = silentServer() as any;
+      openPage(
+        '/atlas?file=https://example.com/events.json&type=json&config=https://example.com/config.json',
+      );
+
+      await jest.advanceTimersByTimeAsync(10000);
+      view.abort();
+      await jest.advanceTimersByTimeAsync(60000);
+
+      expect(display.emit).not.toHaveBeenCalled();
+      expect(loadingManager.itemLoaded).not.toHaveBeenCalled();
+      expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it('should say why the session replay stopped after 15 s', async () => {
+      window.fetch = silentServer() as any;
+      openPage('/atlas?session=https://example.com/s.phnxreplay');
+
+      // The replay is staged 400 ms after the page has loaded
+      await jest.advanceTimersByTimeAsync(400 + 14999);
+      expect(display.emit).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(1);
+
+      expect(display.emit).toHaveBeenCalledWith(LOAD_ERROR_EVENT, {
+        source: 'session',
+        url: 'https://example.com/s.phnxreplay',
+        reason: 'The session replay did not finish loading within 15 s.',
+      });
+    });
+  });
 });

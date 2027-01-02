@@ -5,6 +5,7 @@ import { EventDisplay } from '../event-display';
 import { StateManager } from './state-manager';
 import { readZipFile } from '../helpers/zip';
 import { MAX_REMOTE_SESSION_BYTES } from './session-manager';
+import { fetchWithTimeout } from '../helpers/fetch-with-timeout';
 
 /**
  * Event name emitted on the Phoenix bus when a file given at page load cannot
@@ -16,8 +17,8 @@ export const LOAD_ERROR_EVENT = 'load-error';
  * Payload of the {@link LOAD_ERROR_EVENT} event.
  */
 export interface LoadErrorEvent {
-  /** What could not be loaded: the event file, the configuration or the session replay. */
-  source: 'event' | 'config' | 'session';
+  /** What could not be loaded: the event file, the configuration, the session replay or a geometry. */
+  source: 'event' | 'config' | 'session' | 'geometry';
   /** URL of the file, or `null` for a session replay carried in the link itself. */
   url: string | null;
   /** Why it could not be loaded, in words a user can read. */
@@ -172,7 +173,7 @@ export class URLOptionsManager {
     const loadConfig = () => {
       if (this.urlOptions.get('config')) {
         this.eventDisplay.getLoadingManager().addLoadableItem('url_config');
-        fetch(this.urlOptions.get('config') ?? '', { signal: this.signal })
+        fetchWithTimeout(this.urlOptions.get('config') ?? '', this.signal)
           .then((res) => {
             if (!res.ok) {
               throw new Error(
@@ -260,7 +261,7 @@ export class URLOptionsManager {
    */
   private async handleJiveXMLEvent(fileURL: string) {
     const fileData = await (
-      await fetch(fileURL, { signal: this.signal }).then((response) => {
+      await fetchWithTimeout(fileURL, this.signal).then((response) => {
         if (response.status >= 400 && response.status < 600) {
           throw new Error('Bad response from server');
         }
@@ -319,7 +320,7 @@ export class URLOptionsManager {
    * @returns An empty promise. ;(
    */
   private async handleJSONEvent(fileURL: string) {
-    const response = await fetch(fileURL, { signal: this.signal });
+    const response = await fetchWithTimeout(fileURL, this.signal);
     if (!response.ok) {
       throw new Error(
         `Bad response from server (${response.status} ${response.statusText})`,
@@ -339,7 +340,7 @@ export class URLOptionsManager {
    * @returns An empty promise. ;(
    */
   private async handleZipFileEvents(fileURL: string) {
-    const response = await fetch(fileURL, { signal: this.signal });
+    const response = await fetchWithTimeout(fileURL, this.signal);
     if (!response.ok) {
       throw new Error(
         `Bad response from server (${response.status} ${response.statusText})`,
@@ -575,7 +576,11 @@ export class URLOptionsManager {
     }
 
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 15000);
+    // The time limit covers the download too, not only the wait for a response
+    const timeoutError = new Error(
+      'The session replay did not finish loading within 15 s.',
+    );
+    const timeout = setTimeout(() => controller.abort(timeoutError), 15000);
     try {
       const res = await fetch(parsed.toString(), {
         credentials: 'omit',
@@ -615,6 +620,9 @@ export class URLOptionsManager {
         offset += chunk.byteLength;
       }
       return { text: new TextDecoder().decode(merged), host: parsed.host };
+    } catch (error) {
+      // A browser may fail with a generic AbortError instead of the reason
+      throw controller.signal.reason === timeoutError ? timeoutError : error;
     } finally {
       clearTimeout(timeout);
     }

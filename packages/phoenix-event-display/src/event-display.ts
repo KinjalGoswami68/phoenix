@@ -2,6 +2,7 @@ import type { Object3D } from 'three';
 import { parse, settings as jsrootSettings, openFile } from 'jsroot';
 import { build } from 'jsroot/geom';
 import { ActiveVariable } from './helpers/active-variable';
+import { fetchWithTimeout } from './helpers/fetch-with-timeout';
 import { InfoLogger } from './helpers/info-logger';
 import { hasBrowserModifier, isEditableTarget } from './helpers/keyboard';
 import { getLabelTitle } from './helpers/labels';
@@ -215,8 +216,9 @@ export class EventDisplay {
    * - `'particle-untagged'`: Fired when a tagged particle is removed.
    * - `'result-recorded'`: Fired when an invariant mass result is recorded (payload `mass` in GeV).
    * - `'load-error'` ({@link LOAD_ERROR_EVENT}): Fired when the event file, the
-   *   configuration or the session replay given at page load cannot be loaded
-   *   (payload {@link LoadErrorEvent}: `{ source, url, reason }`). If it fires
+   *   configuration or the session replay given at page load, or a geometry
+   *   loaded from a URL, cannot be loaded (payload {@link LoadErrorEvent}:
+   *   `{ source, url, reason }`). If it fires
    *   before anyone listens, the last one is passed to the first listener.
    *   Leaving the view with `cleanup()` drops it.
    *
@@ -815,11 +817,14 @@ export class EventDisplay {
    * @param name Name of the item to show in the info panel if it fails to load.
    * @param load Function which loads the item. It receives the signal which is
    * aborted when the view is left.
+   * @param url URL of a geometry which the page loads. If it fails, a
+   * load-error event says so.
    */
   private async trackLoading(
     id: string,
     name: string,
     load: (signal: AbortSignal) => Promise<void>,
+    url?: string,
   ): Promise<void> {
     const signal = this.getLoadingSignal();
     this.loadingManager.addLoadableItem(id);
@@ -830,6 +835,14 @@ export class EventDisplay {
         return;
       }
       this.infoLogger.add(`Could not load ${name}.`, 'Error');
+      if (url) {
+        const loadError: LoadErrorEvent = {
+          source: 'geometry',
+          url,
+          reason: error instanceof Error ? error.message : String(error),
+        };
+        this.emit(LOAD_ERROR_EVENT, loadError);
+      }
       throw error;
     } finally {
       if (!signal.aborted) {
@@ -859,7 +872,7 @@ export class EventDisplay {
     initiallyVisible: boolean = true,
     setFlat: boolean = true,
   ): Promise<void> {
-    await this.trackLoading(`obj_geom_${name}`, name, async (signal) => {
+    const load = async (signal: AbortSignal) => {
       const { object } = await this.graphicsLibrary.loadOBJGeometry(
         filename,
         name,
@@ -871,7 +884,8 @@ export class EventDisplay {
       if (signal.aborted) return;
       this.ui.addGeometry(object, menuNodeName);
       this.infoLogger.add(name, 'Loaded OBJ geometry');
-    });
+    };
+    await this.trackLoading(`obj_geom_${name}`, name, load, filename);
   }
 
   /**
@@ -977,7 +991,7 @@ export class EventDisplay {
     scale: number = 1.0,
     initiallyVisible: boolean = true,
   ): Promise<void> {
-    await this.trackLoading(`gltf_geom_${name}`, name, async (signal) => {
+    const load = async (signal: AbortSignal) => {
       const allGeometriesUIParameters =
         await this.graphicsLibrary.loadGLTFGeometry(
           url,
@@ -991,7 +1005,8 @@ export class EventDisplay {
       for (const { object, menuNodeName } of allGeometriesUIParameters) {
         this.ui.addGeometry(object, menuNodeName);
       }
-    });
+    };
+    await this.trackLoading(`gltf_geom_${name}`, name, load, url);
   }
 
   /**
@@ -1067,7 +1082,7 @@ export class EventDisplay {
    * @returns The parsed JSRoot object.
    */
   private async fetchRootJSON(url: string, signal: AbortSignal): Promise<any> {
-    const response = await fetch(url, { signal });
+    const response = await fetchWithTimeout(url, signal);
     if (!response.ok) {
       throw new Error(
         `Could not fetch ${url} (${response.status} ${response.statusText})`,

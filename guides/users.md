@@ -185,7 +185,7 @@ For example, event from a JSON event data file served through `/assets/event_dat
 http://localhost:4200/#/atlas?file=assets/event_data/data.json&type=json
 ```
 
-If the event file, the config file or a session replay from the URL cannot be loaded, Phoenix shows an error notification with the reason. A page that embeds Phoenix can react to the same error by listening to the `load-error` event (`LOAD_ERROR_EVENT`) with `eventDisplay.on('load-error', ({ source, url, reason }) => ...)`. `source` is `event`, `config` or `session`.
+If the event file, the config file or a session replay from the URL, or a geometry of the page, cannot be loaded, Phoenix shows an error notification with the reason. If a server does not start to send a file within 30 seconds, loading it stops with "No response from the server after 30 s." A page that embeds Phoenix can react to the same error by listening to the `load-error` event (`LOAD_ERROR_EVENT`) with `eventDisplay.on('load-error', ({ source, url, reason }) => ...)`. `source` is `event`, `config`, `session` or `geometry`.
 
 ## Using Phoenix with your own data
 

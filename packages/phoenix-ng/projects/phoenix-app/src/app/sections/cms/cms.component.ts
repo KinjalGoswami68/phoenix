@@ -56,13 +56,18 @@ export class CMSComponent implements OnInit, OnDestroy {
 
     this.eventDisplay.init(configuration);
 
-    this.eventDisplay.loadRootJSONGeometry(
-      'https://root.cern/js/files/geom/cms.json.gz',
-      'CMS Detector',
-      undefined,
-      10,
-      true,
-    );
+    const geometryFile = 'https://root.cern/js/files/geom/cms.json.gz';
+    this.eventDisplay
+      .loadRootJSONGeometry(geometryFile, 'CMS Detector', undefined, 10, true)
+      .catch((error: Error) => {
+        if (this.isDestroyed) return;
+        const loadError: LoadErrorEvent = {
+          source: 'geometry',
+          url: geometryFile,
+          reason: error.message,
+        };
+        this.eventDisplay.emit(LOAD_ERROR_EVENT, loadError);
+      });
 
     const igFile = 'assets/files/cms/Hto4l_120-130GeV.ig';
     cmsLoader.readIgArchive(

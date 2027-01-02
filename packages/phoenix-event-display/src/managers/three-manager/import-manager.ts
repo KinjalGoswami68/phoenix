@@ -24,6 +24,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import type { GeometryUIParameters } from '../../lib/types/geometry-ui-parameters';
 import * as BufferGeometryUtils from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { fetchWithTimeout } from '../../helpers/fetch-with-timeout';
 
 /**
  * Manager for managing event display's import related functionality.
@@ -356,8 +357,12 @@ export class ImportManager {
     initiallyVisible: boolean,
     signal?: AbortSignal,
   ): Promise<GeometryUIParameters[]> {
-    const response = await fetch(sceneUrl, { signal });
-    if (!response.ok) throw new Error(`Failed to fetch ${sceneUrl}`);
+    const response = await fetchWithTimeout(sceneUrl, signal);
+    if (!response.ok) {
+      throw new Error(
+        `Bad response from server (${response.status} ${response.statusText})`,
+      );
+    }
 
     const data = await response.arrayBuffer();
     const path = sceneUrl.substring(0, sceneUrl.lastIndexOf('/') + 1);

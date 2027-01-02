@@ -243,8 +243,65 @@ describe('EventDisplay', () => {
       eventDisplay.loadingManager.reset();
       eventDisplay.infoLogger = { add: jest.fn() };
       eventDisplay.ui = { addGeometry: jest.fn() };
+      eventDisplay.emit = jest.fn();
       onLoad = jest.fn();
       eventDisplay.loadingManager.addLoadListener(onLoad);
+    });
+
+    it.each([
+      ['loadGLTFGeometry', ['geometry.glb', 'Detector']],
+      ['loadOBJGeometry', ['geometry.obj', 'Detector', 0, 'Detector', false]],
+    ])(
+      'should report a geometry from a URL which %s cannot load',
+      async (method, args) => {
+        eventDisplay.graphicsLibrary = {
+          [method]: jest
+            .fn()
+            .mockRejectedValue(
+              new Error('No response from the server after 30 s.'),
+            ),
+        };
+
+        await expect(eventDisplay[method](...args)).rejects.toThrow();
+
+        expect(eventDisplay.emit).toHaveBeenCalledWith(LOAD_ERROR_EVENT, {
+          source: 'geometry',
+          url: args[0],
+          reason: 'No response from the server after 30 s.',
+        });
+        expect(onLoad).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it.each([
+      ['parseGLTFGeometry', [{ name: 'a.gltf' }]],
+      ['loadJSONGeometry', [{}, 'A']],
+    ])(
+      'should leave reporting to the caller when %s fails',
+      async (method, args) => {
+        eventDisplay.graphicsLibrary = {
+          [method]: jest.fn().mockRejectedValue(new Error('Broken file')),
+        };
+
+        await expect(eventDisplay[method](...args)).rejects.toThrow();
+        expect(eventDisplay.emit).not.toHaveBeenCalled();
+      },
+    );
+
+    it('should not report a geometry which fails after the view is left', async () => {
+      let fail: (error: Error) => void;
+      eventDisplay.graphicsLibrary = {
+        loadGLTFGeometry: jest.fn(
+          () => new Promise((_resolve, reject) => (fail = reject)),
+        ),
+      };
+
+      const loading = eventDisplay.loadGLTFGeometry('geometry.glb', 'Detector');
+      eventDisplay.viewLoading.abort();
+      fail(new Error('The operation was aborted.'));
+      await loading;
+
+      expect(eventDisplay.emit).not.toHaveBeenCalled();
     });
 
     it('should finish loading if one of the geometries fails', async () => {
@@ -442,6 +499,10 @@ describe('EventDisplay', () => {
         Object.assign(globalThis, originals);
       });
 
+      afterEach(() => {
+        jest.useRealTimers();
+      });
+
       beforeEach(() => {
         (build as jest.Mock).mockReturnValue({ toJSON: () => 'built' });
         eventDisplay.loadJSONGeometry = jest.fn();
@@ -508,6 +569,29 @@ describe('EventDisplay', () => {
           expect(eventDisplay.loadingManager.isCurrentlyLoading()).toBe(false);
         },
       );
+
+      it('should stop waiting for a server which does not respond after 30 s', async () => {
+        jest.useFakeTimers();
+        (globalThis as any).fetch = jest.fn(
+          (_url: string, init: { signal: AbortSignal }) =>
+            new Promise((_resolve, reject) =>
+              init.signal.addEventListener('abort', () =>
+                reject(init.signal.reason),
+              ),
+            ),
+        );
+
+        const loading = expect(
+          eventDisplay.loadRootJSONGeometry('cms.json.gz', 'CMS'),
+        ).rejects.toThrow('No response from the server after 30 s.');
+        await jest.advanceTimersByTimeAsync(29999);
+        expect(onLoad).not.toHaveBeenCalled();
+        await jest.advanceTimersByTimeAsync(1);
+        await loading;
+
+        expect(onLoad).toHaveBeenCalledTimes(1);
+        expect(jest.getTimerCount()).toBe(0);
+      });
     });
   });
 

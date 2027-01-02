@@ -11,7 +11,7 @@ describe('CMSComponent event data errors', () => {
   beforeEach(() => {
     eventDisplay = {
       init: jest.fn(),
-      loadRootJSONGeometry: jest.fn(),
+      loadRootJSONGeometry: jest.fn().mockResolvedValue(undefined),
       emit: jest.fn(),
       getInfoLogger: jest.fn().mockReturnValue({ add: jest.fn() }),
       getLoadingManager: jest.fn().mockReturnValue({
@@ -49,6 +49,31 @@ describe('CMSComponent event data errors', () => {
     component.ngOnDestroy();
 
     onError(new Error('HTTP error! status: 404'));
+
+    expect(eventDisplay.emit).not.toHaveBeenCalled();
+  });
+
+  it('should emit a load error when the detector geometry cannot be loaded', async () => {
+    eventDisplay.loadRootJSONGeometry.mockRejectedValue(
+      new Error('No response from the server after 30 s.'),
+    );
+    const component = new CMSComponent(eventDisplay);
+    component.ngOnInit();
+    await new Promise((resolve) => setTimeout(resolve));
+
+    expect(eventDisplay.emit).toHaveBeenCalledWith(LOAD_ERROR_EVENT, {
+      source: 'geometry',
+      url: 'https://root.cern/js/files/geom/cms.json.gz',
+      reason: 'No response from the server after 30 s.',
+    });
+  });
+
+  it('should not emit a geometry load error after the page is left', async () => {
+    eventDisplay.loadRootJSONGeometry.mockRejectedValue(new Error('Failed'));
+    const component = new CMSComponent(eventDisplay);
+    component.ngOnInit();
+    component.ngOnDestroy();
+    await new Promise((resolve) => setTimeout(resolve));
 
     expect(eventDisplay.emit).not.toHaveBeenCalled();
   });

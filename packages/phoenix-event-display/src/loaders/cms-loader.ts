@@ -3,6 +3,7 @@ import { Vector3, CubicBezierCurve3 } from 'three';
 import { CMSObjects } from './objects/cms-objects';
 import { ObjectTypeConfig } from './object-type-registry';
 import JSZip from 'jszip';
+import { fetchWithTimeout } from '../helpers/fetch-with-timeout';
 
 /**
  * PhoenixLoader for processing and loading a CMS event.
@@ -108,7 +109,7 @@ export class CMSLoader extends PhoenixLoader {
     if (file instanceof File) {
       readArchive(file);
     } else {
-      fetch(file)
+      fetchWithTimeout(file)
         .then((res) => {
           if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
           return res.arrayBuffer();
